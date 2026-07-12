@@ -1,9 +1,8 @@
 ---
-name: Omada Controller Stable v6 (HA OS)
-image: jeruntu/home-assistant-omada-stable-v6-haos
+name: Omada Controller Stable v6 (HA OS) [local build]
 version: 6.2.10.17
-slug: omada_controller_stable_v6_haos
-description: TP-Link Omada Controller software for Raspberry Pi 5 on Home Assistant OS
+slug: omada_controller_stable_v6_haos_localbuild
+description: TP-Link Omada Controller software for Raspberry Pi 5 on Home Assistant OS (built locally, no external Docker Hub image)
 webui: https://[HOST]:[PORT:8043]
 startup: application
 stop_timeout: 60
