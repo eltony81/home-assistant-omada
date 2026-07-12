@@ -1,5 +1,5 @@
 {
-    "name": "Home Assistant Omada",
-    "url": "https://github.com/jkunczik/home-assistant-omada",
-    "maintainer": "Jeruntu"
+    "name": "Home Assistant Omada (eltony81 fork - local build)",
+    "url": "https://github.com/eltony81/home-assistant-omada",
+    "maintainer": "eltony81 (fork of Jeruntu's original)"
 }

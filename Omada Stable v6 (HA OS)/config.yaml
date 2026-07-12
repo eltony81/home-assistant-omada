@@ -9,7 +9,7 @@ stop_timeout: 60
 arch:
   - aarch64
 init: false
-url: https://github.com/jkunczik/home-assistant-omada
+url: https://github.com/eltony81/home-assistant-omada
 map:
   - ssl
 options:
