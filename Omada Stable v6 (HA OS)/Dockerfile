@@ -19,7 +19,13 @@ ENV S6_SERVICES_GRACETIME=55000
 COPY rootfs /
 
 WORKDIR /opt/tplink/EAPController/lib
-EXPOSE 8088 8043 8843 29810/udp 29811 29812 29813 29814
+EXPOSE 8088 8043 8044 8843 29810/udp 29811 29812 29813 29814
 HEALTHCHECK --start-period=6m CMD /healthcheck.sh
 VOLUME ["/data"]
+
+LABEL \
+    io.hass.name="Omada Controller" \
+    io.hass.type="addon" \
+    io.hass.version="${BUILD_VERSION:-${INSTALL_VER}}"
+
 ENTRYPOINT ["/init"]

@@ -36,41 +36,8 @@ export EAP_MONGOD_URI="mongodb://127.0.0.1:27217/omada"
 bashio::log.info "Starting Omada Controller setup..."
 
 export TZ="${TZ:-Etc/UTC}"
-PUID="508"
-PGID="508"
 PUSERNAME="omada"
 PGROUP="omada"
-
-# Ensure user/group exists
-if ! getent group "${PGROUP}" >/dev/null; then
-  bashio::log.info "Creating group ${PGROUP} (${PGID})..."
-  groupadd -g "${PGID}" "${PGROUP}"
-fi
-if ! id -u "${PUSERNAME}" >/dev/null 2>&1; then
-  bashio::log.info "Creating user ${PUSERNAME} (${PUID})..."
-  useradd -u "${PUID}" -g "${PGID}" -d /opt/tplink/EAPController/data -s /bin/sh "${PUSERNAME}"
-fi
-
-# symlink to home assistant data dir to the omada data dir to make configuration persistent
-bashio::log.info "Verifying data directories and symlinks..."
-mkdir -p /data/data
-mkdir -p /data/logs
-
-# Set permissions on /data if needed
-if [ "$(stat -c '%u:%g' /data)" != "${PUID}:${PGID}" ]; then
-  bashio::log.info "Fixing permissions on /data (this may take a while)..."
-  chown -R "${PUID}:${PGID}" /data
-fi
-
-if [ -d "/opt/tplink/EAPController/data" ] && [ ! -L "/opt/tplink/EAPController/data" ]; then
-  mv /opt/tplink/EAPController/data /opt/tplink/EAPController/data_backup
-  ln -s /data/data /opt/tplink/EAPController/data
-fi
-
-if [ -d "/opt/tplink/EAPController/logs" ] && [ ! -L "/opt/tplink/EAPController/logs" ]; then
-  rm -rf /opt/tplink/EAPController/logs
-  ln -s /data/logs /opt/tplink/EAPController/logs
-fi
 
 # Restore default properties if missing
 for FILE in /opt/tplink/EAPController/properties.defaults/*;
@@ -86,10 +53,6 @@ done
 
 # Import SSL Certs to Keystore
 KEYSTORE_DIR="/opt/tplink/EAPController/data/keystore"
-if [ ! -d "${KEYSTORE_DIR}" ]; then
-    mkdir -p "${KEYSTORE_DIR}"
-    chown "${PUSERNAME}:${PGROUP}" "${KEYSTORE_DIR}"
-fi
 
 if [ -f "/cert/${SSL_KEY_NAME}" ] && [ -f "/cert/${SSL_CERT_NAME}" ]; then
   bashio::log.info "Importing SSL certificate to Keystore..."
@@ -108,11 +71,15 @@ if [ -f "/cert/${SSL_KEY_NAME}" ] && [ -f "/cert/${SSL_CERT_NAME}" ]; then
   rm -rf /cert
 fi
 
-# Set UPGRADE_HTTPS_PORT from config if present
-if bashio::config.has_value 'upgrade_https_port'; then
-    export UPGRADE_HTTPS_PORT=$(bashio::config 'upgrade_https_port')
-    bashio::log.info "Using configured UPGRADE_HTTPS_PORT: ${UPGRADE_HTTPS_PORT}"
-fi
+# Read configured ports from Home Assistant add-on options
+for PORT_OPT in manage_http_port manage_https_port portal_http_port portal_https_port upgrade_https_port; do
+  if bashio::config.has_value "${PORT_OPT}"; then
+    VAR_NAME="$(echo "${PORT_OPT}" | tr '[:lower:]' '[:upper:]')"
+    VAL="$(bashio::config "${PORT_OPT}")"
+    export "${VAR_NAME}=${VAL}"
+    bashio::log.info "Using configured ${VAR_NAME}: ${VAL}"
+  fi
+done
 
 # Ensure omada.properties ends with a newline
 if [ -f "/opt/tplink/EAPController/properties/omada.properties" ]; then
@@ -128,7 +95,7 @@ PORTS="MANAGE_HTTP_PORT MANAGE_HTTPS_PORT PORTAL_HTTP_PORT PORTAL_HTTPS_PORT POR
 for VAR_NAME in $PORTS;
 do
   KEY="$(echo "${VAR_NAME}" | tr '[:upper:]' '[:lower:]' | tr '_' '.')"
-  eval VAL="\${$VAR_NAME:-}"
+  VAL="${!VAR_NAME:-}"
   if [ -n "${VAL}" ]; then
     if grep -q "^${KEY}=" /opt/tplink/EAPController/properties/omada.properties; then
       bashio::log.info "Setting '${KEY}' to ${VAL}"
@@ -143,7 +110,7 @@ done
 # NOTE: mongo.external=true tells the Omada Java app NOT to manage the MongoDB process.
 # We set this because MongoDB is already managed as a separate S6 service in this add-on.
 bashio::log.info "Updating MongoDB configuration in omada.properties..."
-SAFE_URI=$(printf '%s\n' "$EAP_MONGOD_URI" | sed -e 's/[\/&]/\\&/g')
+SAFE_URI=$(printf '%s\n' "${EAP_MONGOD_URI}" | sed -e 's/[\\&~]/\\&/g')
 
 if grep -q "^mongo.external=" /opt/tplink/EAPController/properties/omada.properties; then
   sed -i "s~^mongo.external=.*$~mongo.external=true~g" /opt/tplink/EAPController/properties/omada.properties
@@ -154,7 +121,7 @@ fi
 if grep -q "^eap.mongod.uri=" /opt/tplink/EAPController/properties/omada.properties; then
   sed -i "s~^eap.mongod.uri=.*$~eap.mongod.uri=${SAFE_URI}~g" /opt/tplink/EAPController/properties/omada.properties
 else
-  echo "eap.mongod.uri=${SAFE_URI}" >> /opt/tplink/EAPController/properties/omada.properties
+  printf 'eap.mongod.uri=%s\n' "${EAP_MONGOD_URI}" >> /opt/tplink/EAPController/properties/omada.properties
 fi
 
 chown -R "${PUSERNAME}:${PGROUP}" "/opt/tplink/EAPController/properties"
@@ -186,15 +153,21 @@ if [ ! -d "/opt/tplink/EAPController/data/autobackup" ]; then
   bashio::log.warning "No autobackup directory found at /opt/tplink/EAPController/data/autobackup"
 fi
 
-bashio::log.info "Starting Omada Controller..."
+# Wait for internal MongoDB to accept connections
+bashio::log.info "Waiting for internal MongoDB on 127.0.0.1:27217..."
+MONGO_WAIT_TIMEOUT=60
+MONGO_WAITED=0
+while ! (exec 3<>/dev/tcp/127.0.0.1/27217) 2>/dev/null; do
+  if [ "${MONGO_WAITED}" -ge "${MONGO_WAIT_TIMEOUT}" ]; then
+    bashio::log.error "Timed out waiting for MongoDB on 127.0.0.1:27217 after ${MONGO_WAIT_TIMEOUT}s"
+    exit 1
+  fi
+  sleep 1
+  MONGO_WAITED=$((MONGO_WAITED + 1))
+done
+bashio::log.info "Internal MongoDB is accepting connections."
 
-# Tail logs
-if bashio::config.has_value 'show_server_logs' && bashio::config.true 'show_server_logs'; then
-  gosu "${PUSERNAME}" tail -F -n 0 /opt/tplink/EAPController/logs/server.log &
-fi
-if bashio::config.has_value 'show_mongodb_logs' && bashio::config.true 'show_mongodb_logs'; then
-  gosu "${PUSERNAME}" tail -F -n 0 /opt/tplink/EAPController/logs/mongod.log &
-fi
+bashio::log.info "Starting Omada Controller..."
 
 cd /opt/tplink/EAPController/lib
 exec gosu "${PUSERNAME}" "${@}"

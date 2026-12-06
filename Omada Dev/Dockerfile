@@ -6,8 +6,6 @@ FROM ghcr.io/home-assistant/aarch64-base-ubuntu:24.04 AS base-aarch64
 
 # TARGETARCH is set by buildx ('arm64'); BUILD_ARCH is set by HA supervisor ('aarch64').
 # Fall back from TARGETARCH to BUILD_ARCH so both build paths select the right base.
-ARG TARGETARCH
-ARG BUILD_ARCH=amd64
 FROM base-${TARGETARCH:-${BUILD_ARCH}}
 
 COPY install.sh /
@@ -26,7 +24,6 @@ ARG INSTALL_VER=${BUILD_VERSION}
 RUN /install.sh && rm /install.sh
 
 # copy entrypoint after the installation, to avoid rebuilding whole image
-# entrypoint-rootless.sh is not needed for Home Assistant
 COPY entrypoint.sh /
 
 # Set s6-overlay timeouts
@@ -37,7 +34,13 @@ ENV S6_SERVICES_GRACETIME=55000
 COPY rootfs /
 
 WORKDIR /opt/tplink/EAPController/lib
-EXPOSE 8088 8043 8843 29810/udp 29811 29812 29813 29814
+EXPOSE 8088 8043 8044 8843 29810/udp 29811 29812 29813 29814
 HEALTHCHECK --start-period=6m CMD /healthcheck.sh
 VOLUME ["/data"]
+
+LABEL \
+    io.hass.name="Omada Controller" \
+    io.hass.type="addon" \
+    io.hass.version="${BUILD_VERSION:-${INSTALL_VER}}"
+
 ENTRYPOINT ["/init"]
